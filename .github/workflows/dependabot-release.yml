@@ -2,15 +2,24 @@ name: Dependabot merge and release
 
 # After CI passes on a Dependabot pull request, this workflow merges the pull request when every update
 # in it is a patch or minor version update. Dependabot security updates at those levels qualify too.
-# When the update changes a production dependency in package.json, the workflow then bumps the patch
-# version, rebuilds dist, tags a release, publishes a GitHub release, and starts the npm publish workflow.
+# When the update changes a production dependency in package.json, the workflow then releases a patch
+# version: it opens a version pull request, runs CI on it, merges it, tags the merge commit, publishes a
+# GitHub release, and starts the npm publish workflow.
 #
-# The workflow merges and releases in one job on purpose. A merge, a tag or a release that GITHUB_TOKEN
-# makes does not start other workflows, so a separate release workflow on "push" never runs after the
-# merge. The one exception is workflow_dispatch, which this workflow uses to start publish.yml.
+# The release goes through a pull request because the "main checks" ruleset requires the Build and Lint
+# checks. A direct push of the version commit to main has no checks, so the ruleset rejects it.
+#
+# The workflow merges and releases in one job on purpose. A push, a pull request, a merge, a tag or a
+# release that GITHUB_TOKEN makes does not start other workflows. The one exception is workflow_dispatch.
+# This workflow uses workflow_dispatch to start ci.yml for the version pull request and to start publish.yml.
 #
 # The trigger is workflow_run, not pull_request. Dependabot runs pull_request workflows with a
-# read-only token. This workflow runs from the default branch and never checks out pull request code.
+# read-only token. This workflow runs from the default branch and never checks out pull request code
+# before the merge.
+#
+# Repository settings that this workflow needs:
+# - Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests" is on.
+# - The "main checks" ruleset does not require a branch to be up to date before the merge.
 
 on:
   workflow_run:
@@ -121,7 +130,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Bump the version, tag, and publish a patch release
+      - name: Open a version pull request
+        id: version
         if: steps.check.outputs.release == 'true' && steps.merge.outputs.sha
         env:
           NUMBER: ${{ steps.pr.outputs.number }}
@@ -135,7 +145,13 @@ jobs:
           current=$(printf '%s\n%s\n' "${latest#v}" "$(node -p "require('./package.json').version")" | sort -V | tail -n 1)
           IFS=. read -r major minor patch <<< "$current"
           next="v$major.$minor.$((patch + 1))"
+          branch="release/$next"
           echo "Latest tag $latest. Next tag $next."
+
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "::error::Branch $branch exists already. Merge or close its pull request, then delete the branch."
+            exit 1
+          fi
 
           # package.json holds the version npm publishes, and the repository commits dist,
           # so the release needs a commit on main.
@@ -146,19 +162,100 @@ jobs:
           title=$(gh pr view "$NUMBER" --json title --jq '.title')
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
           git add package.json package-lock.json dist
           git commit -m "bump version to ${next#v}" -m "Dependency update: $title (#$NUMBER)"
-          git tag -a "$next" -m "$next"
+          git push origin "$branch"
 
-          # --atomic pushes the commit and the tag together or not at all. The push fails if main
-          # moved after the merge, so the release never skips a commit on main.
-          git push --atomic origin HEAD:main "refs/tags/$next"
+          url=$(gh pr create --base main --head "$branch" \
+            --title "bump version to ${next#v}" \
+            --body "Dependency update: $title (#$NUMBER)")
+          echo "Version pull request: $url"
 
-          gh release create "$next" \
+          {
+            echo "latest=$latest"
+            echo "next=$next"
+            echo "branch=$branch"
+            echo "head=$(git rev-parse HEAD)"
+            echo "number=${url##*/}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run CI on the version pull request
+        if: steps.version.outputs.number
+        env:
+          BRANCH: ${{ steps.version.outputs.branch }}
+          HEAD: ${{ steps.version.outputs.head }}
+        run: |
+          # GITHUB_TOKEN opened the pull request, so the pull_request trigger does not start CI.
+          # A check belongs to a commit, so a CI run on the branch counts for the pull request too.
+          gh workflow run ci.yml --ref "$BRANCH"
+
+          run=""
+          for _ in $(seq 1 24); do
+            run=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$HEAD" \
+              --jq '.workflow_runs[0].id // empty')
+            if [ -n "$run" ]; then break; fi
+            sleep 5
+          done
+          if [ -z "$run" ]; then
+            echo "::error::No CI run started for $BRANCH."
+            exit 1
+          fi
+          echo "CI run: https://github.com/$GH_REPO/actions/runs/$run"
+
+          # Wait 15 minutes at most
+          status=""
+          conclusion=""
+          for _ in $(seq 1 90); do
+            read -r status conclusion <<< "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion)"')"
+            if [ "$status" = "completed" ]; then break; fi
+            sleep 10
+          done
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "::error::CI did not pass on $BRANCH (status $status, conclusion $conclusion). The version pull request stays open."
+            exit 1
+          fi
+
+      - name: Merge the version pull request, tag, and publish a patch release
+        if: steps.version.outputs.number
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+          RELEASE_NUMBER: ${{ steps.version.outputs.number }}
+          LATEST: ${{ steps.version.outputs.latest }}
+          NEXT: ${{ steps.version.outputs.next }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          HEAD: ${{ steps.version.outputs.head }}
+        run: |
+          title=$(gh pr view "$NUMBER" --json title --jq '.title')
+
+          # GitHub needs a moment after CI ends before it reports the required checks as passed.
+          merged=false
+          for _ in 1 2 3 4 5 6; do
+            if gh pr merge "$RELEASE_NUMBER" --squash --match-head-commit "$HEAD" \
+              --subject "bump version to ${NEXT#v} (#$RELEASE_NUMBER)" \
+              --body "Dependency update: $title (#$NUMBER)"; then
+              merged=true
+              break
+            fi
+            sleep 10
+          done
+          if [ "$merged" != "true" ]; then
+            echo "::error::Could not merge version pull request #$RELEASE_NUMBER. It stays open."
+            exit 1
+          fi
+          sha=$(gh pr view "$RELEASE_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
+
+          # The rulesets protect branches only, so the workflow can push a tag directly.
+          git fetch origin main
+          git tag -a "$NEXT" "$sha" -m "$NEXT"
+          git push origin "refs/tags/$NEXT"
+
+          gh release create "$NEXT" \
             --verify-tag \
-            --title "$next" \
-            --notes-start-tag "$latest" \
+            --title "$NEXT" \
+            --notes-start-tag "$LATEST" \
             --generate-notes \
             --notes "Dependency update: $title (#$NUMBER)"
 
-          gh workflow run publish.yml --ref "$next" -f tag="$next"
+          gh workflow run publish.yml --ref "$NEXT" -f tag="$NEXT"
