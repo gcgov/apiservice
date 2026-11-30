@@ -17,6 +17,15 @@ name: Dependabot merge and release
 # read-only token. This workflow runs from the default branch and never checks out pull request code
 # before the merge.
 #
+# All runs of this workflow share one concurrency group, so only one run merges and releases at a time.
+# Two releases then never compute the same version number. Every completed CI run starts this workflow,
+# also CI runs on main and on pull requests from people. Those runs join the group too, and the job-level
+# if skips them after they reach the front. With the default queue, the group holds one pending run only,
+# and a new run cancels the older pending run. When several CI runs end close together, that cancels runs
+# for Dependabot pull requests, and nothing starts the workflow again for them. "queue: max" keeps up to
+# 100 pending runs, so each run waits for its turn. A pending run can start after its pull request gets
+# a new commit or closes. The "Find the pull request" step checks for that.
+#
 # Repository settings that this workflow needs:
 # - Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests" is on.
 # - The "main checks" ruleset does not require a branch to be up to date before the merge.
@@ -31,10 +40,12 @@ permissions:
   contents: write
   pull-requests: write
 
-# One merge and release at a time, so two pull requests never compute the same version number
+# One merge and release at a time, so two pull requests never compute the same version number.
+# queue: max keeps every pending run. The default queue cancels all pending runs except the newest.
 concurrency:
   group: dependabot-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   merge-and-release:
