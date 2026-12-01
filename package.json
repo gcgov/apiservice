@@ -22,7 +22,7 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.15.0",
-		"@types/lodash": "^4.14.202",
+		"@types/lodash": "^4.17.28",
 		"eslint": "^8.49.0",
 		"globals": "^17.14.0",
 		"ts-node": "^10.9.2",
