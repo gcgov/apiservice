@@ -11,6 +11,11 @@ updates:
     # "increase" raises the floor of the range (^4.0.10 to ^4.1.0), so each new minor or patch version
     # gets a pull request too.
     versioning-strategy: increase
+    ignore:
+      # TypeScript 7.0 has no compiler API. tsup and typescript-eslint need that API to build the
+      # declaration file and to lint. Remove this rule when both tools support TypeScript 7.
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       # One pull request, and so one release, for all the minor and patch updates of a week.
       # Security updates and major updates still get a pull request of their own.
