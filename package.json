@@ -15,16 +15,16 @@
 		"yalc:publish": "tsup && yalc publish --push"
 	},
 	"dependencies": {
-		"@types/web": "^0.0.367",
+		"@types/web": "^0.0.368",
 		"dexie": "^4.0.10",
 		"lodash": "^4.17.21",
-		"vue": "^3.5.13"
+		"vue": "^3.5.47"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@types/lodash": "^4.17.28",
 		"eslint": "^10.16.0",
-		"globals": "^17.14.0",
+		"globals": "^17.15.0",
 		"ts-node": "^10.9.2",
 		"tsup": "^9.0.0",
 		"typescript": "^6.0.3",
