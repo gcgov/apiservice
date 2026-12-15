@@ -15,7 +15,7 @@
 		"yalc:publish": "tsup && yalc publish --push"
 	},
 	"dependencies": {
-		"@types/web": "^0.0.368",
+		"@types/web": "^0.0.369",
 		"dexie": "^4.0.10",
 		"lodash": "^4.17.21",
 		"vue": "^3.5.47"
@@ -23,12 +23,12 @@
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@types/lodash": "^4.17.28",
-		"eslint": "^10.16.0",
+		"eslint": "^10.17.0",
 		"globals": "^17.15.0",
 		"ts-node": "^10.9.2",
 		"tsup": "^9.0.0",
 		"typescript": "^6.0.3",
-		"typescript-eslint": "^8.15.0"
+		"typescript-eslint": "^8.75.0"
 	},
 	"repository": {
 		"type": "git",
